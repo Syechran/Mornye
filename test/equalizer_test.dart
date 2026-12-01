@@ -136,7 +136,7 @@ void main() {
         await tester.pumpAndSettle();
         // The response graph is the default band view; reveal the precise
         // faders for the drag assertions below.
-        await tester.tap(find.text('Sliders'));
+        await tester.tap(find.text('Sliders').first);
         await tester.pumpAndSettle();
         final notifier = container.read(equalizerProvider.notifier);
         notifier.update(
@@ -618,7 +618,7 @@ void main() {
         await tester.pumpAndSettle();
         // The response graph is the default band view; switch to the precise
         // faders, which carry the 5/10/15/31 band-count row.
-        final sliders = find.text('Sliders');
+        final sliders = find.text('Sliders').first;
         await tester.scrollUntilVisible(
           sliders,
           150,

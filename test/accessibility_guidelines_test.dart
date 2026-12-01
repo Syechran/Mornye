@@ -56,7 +56,7 @@ void main() {
           // From 10 bands a phone row gives each fader less than 48 dp by
           // design; screen readers adjust them with increase/decrease
           // actions instead. Five bands leave every fader a full target.
-          await tester.tap(find.text('Sliders'));
+          await tester.tap(find.text('Sliders').first);
           await tester.pumpAndSettle();
           await tester.tap(find.text('5').first);
           await tester.pumpAndSettle();
