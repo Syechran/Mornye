@@ -528,6 +528,10 @@ class _BandEditorState extends ConsumerState<_BandEditor> {
     semanticLabel: context.l10n.equalizerBands,
   );
 
+  /// The graph works on a fixed set of key frequencies, so it never needs the
+  /// 5/10/15/31 band choice; that row belongs to the precise faders.
+  bool get _showsBandCount => _view == _BandView.sliders;
+
   Widget _faders(
     BuildContext context,
     WidgetRef ref,
@@ -618,19 +622,21 @@ class _BandEditorState extends ConsumerState<_BandEditor> {
               context,
               EdgeInsets.symmetric(horizontal: tokens.gapLg),
             ),
-            child: SizedBox(
-              width: double.infinity,
-              child: _countPicker(context, ref, count),
-            ),
-          ),
-          SizedBox(height: tokens.gapMd),
-          Padding(
-            padding: settingsRowPadding(
-              context,
-              EdgeInsets.symmetric(horizontal: tokens.gapLg),
-            ),
             child: _viewPicker(context),
           ),
+          if (_showsBandCount) ...[
+            SizedBox(height: tokens.gapMd),
+            Padding(
+              padding: settingsRowPadding(
+                context,
+                EdgeInsets.symmetric(horizontal: tokens.gapLg),
+              ),
+              child: SizedBox(
+                width: double.infinity,
+                child: _countPicker(context, ref, count),
+              ),
+            ),
+          ],
           SizedBox(height: tokens.gapLg),
           // Both views stay built so switching keeps each one's place and the
           // precise faders stay reachable for fine adjustment.
@@ -650,8 +656,8 @@ class _BandEditorState extends ConsumerState<_BandEditor> {
   }
 }
 
-/// A draggable response graph. Each band has a handle on the curve that moves
-/// up and down for its gain; the curve is the same estimate the overview draws.
+/// A draggable response graph with a few key points from sub bass to airy.
+/// The band count below only shapes the sliders and the audio resolution.
 class _BandGraph extends ConsumerStatefulWidget {
   const _BandGraph();
 
@@ -663,11 +669,20 @@ class _BandGraphState extends ConsumerState<_BandGraph> {
   static const _height = 240.0;
   static const _range = 18.0;
   static const _minHz = 20.0, _maxHz = 20000.0;
-  static const _handleRadius = 8.0;
-  static const _pickRadius = 28.0;
+  static const _handleRadius = 10.0;
   static final double _logSpan = math.log(_maxHz / _minHz);
 
+  /// The key points the graph drags, from sub bass to airy. The band count
+  /// below only shapes the sliders and the audio resolution; the graph always
+  /// shows this one curve.
+  static const _controlHz = <double>[20, 63, 160, 400, 1000, 3150, 8000, 20000];
+
   int? _dragging;
+
+  /// The control gains the graph currently shows. They survive band-count
+  /// changes and are re-sampled only when the settings change elsewhere.
+  List<double>? _controls;
+  List<double>? _writtenGains;
 
   static double _x(double hz, Rect plot) =>
       plot.left + math.log(hz / _minHz) / _logSpan * plot.width;
@@ -686,6 +701,20 @@ class _BandGraphState extends ConsumerState<_BandGraph> {
       bass / (1 + math.pow(hz / 180, 2)) +
       treble / (1 + math.pow(5000 / hz, 2));
 
+  /// The control gains at an arbitrary frequency, interpolated in log space.
+  static double _interpolate(double hz, List<double> gains) {
+    if (hz <= _controlHz.first) return gains.first;
+    for (var i = 1; i < _controlHz.length; i++) {
+      if (hz <= _controlHz[i]) {
+        final t =
+            math.log(hz / _controlHz[i - 1]) /
+            math.log(_controlHz[i] / _controlHz[i - 1]);
+        return gains[i - 1] + (gains[i] - gains[i - 1]) * t;
+      }
+    }
+    return gains.last;
+  }
+
   Rect _plotFor(Size size, TextStyle labelStyle, TextScaler textScaler) {
     final (gutter, bottomInset) = _equalizerPlotInsets(labelStyle, textScaler);
     return Rect.fromLTRB(
@@ -696,15 +725,30 @@ class _BandGraphState extends ConsumerState<_BandGraph> {
     );
   }
 
-  void _pick(Offset position, Rect plot, EqualizerSettings settings) {
-    final effective = settings.effectiveGains;
-    final frequencies = settings.frequencies;
-    int? best;
-    var bestDistance = _pickRadius * _pickRadius;
-    for (var i = 0; i < effective.length; i++) {
-      final center = Offset(_x(frequencies[i], plot), _y(effective[i], plot));
-      final distance = (center - position).distanceSquared;
-      if (distance <= bestDistance) {
+  List<double> _controlsFor(EqualizerSettings settings) {
+    final written = _writtenGains;
+    final current = _controls;
+    if (current == null ||
+        written == null ||
+        !listEquals(settings.gains, written)) {
+      final sampled = [
+        for (final hz in _controlHz) settings.gainAt(hz, includeTone: true),
+      ];
+      _controls = sampled;
+      _writtenGains = settings.gains;
+      return sampled;
+    }
+    return current;
+  }
+
+  /// Picks the key point nearest the pointer's frequency, so a vertical drag
+  /// anywhere on the plot moves the obvious point instead of missing it.
+  void _pick(Offset position, Rect plot) {
+    var best = 0;
+    var bestDistance = double.infinity;
+    for (var i = 0; i < _controlHz.length; i++) {
+      final distance = (_x(_controlHz[i], plot) - position.dx).abs();
+      if (distance < bestDistance) {
         bestDistance = distance;
         best = i;
       }
@@ -716,15 +760,16 @@ class _BandGraphState extends ConsumerState<_BandGraph> {
     final index = _dragging;
     if (index == null) return;
     final settings = ref.read(equalizerProvider).settings;
-    if (index >= settings.gains.length) return;
-    final target = _gainAt(position.dy, plot);
-    final tone = _toneAt(
-      settings.frequencies[index],
-      settings.bass,
-      settings.treble,
-    );
-    final gains = [...settings.gains];
-    gains[index] = (target - tone).clamp(-15.0, 15.0).toDouble();
+    final controls = _controlsFor(settings);
+    controls[index] = _gainAt(position.dy, plot).clamp(-15.0, 15.0).toDouble();
+    final gains = [
+      for (final hz in settings.frequencies)
+        (_interpolate(hz, controls) -
+                _toneAt(hz, settings.bass, settings.treble))
+            .clamp(-15.0, 15.0)
+            .toDouble(),
+    ];
+    _writtenGains = gains;
     ref
         .read(equalizerProvider.notifier)
         .update(settings.copyWith(gains: gains));
@@ -741,8 +786,7 @@ class _BandGraphState extends ConsumerState<_BandGraph> {
     final l10n = context.l10n;
     final labelStyle = theme.textTheme.labelSmall!;
     final textScaler = MediaQuery.textScalerOf(context);
-    final effective = settings.effectiveGains;
-    final frequencies = settings.frequencies;
+    final controls = _controlsFor(settings);
     final enabled = settings.enabled;
     final curveColor = enabled ? colors.primary : colors.outline;
     return Padding(
@@ -759,62 +803,72 @@ class _BandGraphState extends ConsumerState<_BandGraph> {
                   final size = Size(constraints.maxWidth, _height);
                   final plot = _plotFor(size, labelStyle, textScaler);
                   final points = [
-                    for (var i = 0; i < effective.length; i++)
-                      Offset(_x(frequencies[i], plot), _y(effective[i], plot)),
+                    for (var i = 0; i < _controlHz.length; i++)
+                      Offset(_x(_controlHz[i], plot), _y(controls[i], plot)),
                   ];
-                  return GestureDetector(
+                  // The eager recognizer claims the pointer, so the page
+                  // scroll (the same vertical axis) cannot steal the drag;
+                  // the listener then drives the points.
+                  return RawGestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onVerticalDragDown: (details) =>
-                        _pick(details.localPosition, plot, settings),
-                    onVerticalDragUpdate: (details) =>
-                        _drag(details.localPosition, plot),
-                    onVerticalDragEnd: (_) => setState(() => _dragging = null),
-                    onVerticalDragCancel: () =>
-                        setState(() => _dragging = null),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        RepaintBoundary(
-                          child: CustomPaint(
-                            painter: _EqualizerGridPainter(
-                              grid: colors.outlineVariant,
-                              label: colors.onSurfaceVariant,
-                              labelStyle: labelStyle,
-                              textScaler: textScaler,
-                              rightPadding: _handleRadius,
+                    gestures: <Type, GestureRecognizerFactory>{
+                      EagerGestureRecognizer:
+                          GestureRecognizerFactoryWithHandlers<
+                            EagerGestureRecognizer
+                          >(() => EagerGestureRecognizer(), (_) {}),
+                    },
+                    child: Listener(
+                      behavior: HitTestBehavior.opaque,
+                      onPointerDown: (event) =>
+                          _pick(event.localPosition, plot),
+                      onPointerMove: (event) =>
+                          _drag(event.localPosition, plot),
+                      onPointerUp: (_) => setState(() => _dragging = null),
+                      onPointerCancel: (_) => setState(() => _dragging = null),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          RepaintBoundary(
+                            child: CustomPaint(
+                              painter: _EqualizerGridPainter(
+                                grid: colors.outlineVariant,
+                                label: colors.onSurfaceVariant,
+                                labelStyle: labelStyle,
+                                textScaler: textScaler,
+                                rightPadding: _handleRadius,
+                              ),
                             ),
                           ),
-                        ),
-                        RepaintBoundary(
-                          child: CustomPaint(
-                            painter: _EqualizerCurve(
-                              settings: settings,
-                              color: curveColor,
-                              labelStyle: labelStyle,
-                              textScaler: textScaler,
-                              rightPadding: _handleRadius,
+                          RepaintBoundary(
+                            child: CustomPaint(
+                              painter: _GraphCurvePainter(
+                                points: points,
+                                plot: plot,
+                                color: curveColor,
+                              ),
                             ),
                           ),
-                        ),
-                        RepaintBoundary(
-                          child: CustomPaint(
-                            painter: _BandHandlesPainter(
-                              points: points,
-                              activeIndex: _dragging,
-                              accent: curveColor,
-                              surface: colors.surface,
-                              bubble: colors.inverseSurface,
-                              bubbleText: colors.onInverseSurface,
-                              labelStyle: labelStyle,
-                              textScaler: textScaler,
-                              values: [
-                                for (var i = 0; i < settings.gains.length; i++)
-                                  '${_signed(settings.gains[i])} dB',
-                              ],
+                          RepaintBoundary(
+                            child: CustomPaint(
+                              painter: _BandHandlesPainter(
+                                points: points,
+                                activeIndex: _dragging,
+                                accent: curveColor,
+                                surface: colors.surface,
+                                bubble: colors.inverseSurface,
+                                bubbleText: colors.onInverseSurface,
+                                labelStyle: labelStyle,
+                                textScaler: textScaler,
+                                values: [
+                                  for (var i = 0; i < _controlHz.length; i++)
+                                    '${_frequency(_controlHz[i])} · '
+                                        '${_signed(controls[i])} dB',
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   );
                 },
@@ -834,7 +888,62 @@ class _BandGraphState extends ConsumerState<_BandGraph> {
   }
 }
 
-/// Draws a knob at every band and, while one is being dragged, its gain.
+/// Draws the graph's own smooth curve through its key points, so the handles
+/// sit exactly on the line whatever band count the audio uses.
+class _GraphCurvePainter extends CustomPainter {
+  _GraphCurvePainter({
+    required this.points,
+    required this.plot,
+    required this.color,
+  });
+
+  final List<Offset> points;
+  final Rect plot;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.length < 2) return;
+    final line = _EqualizerCurve._monotoneSpline(points);
+    final area = Path.from(line)
+      ..lineTo(plot.right, plot.center.dy)
+      ..lineTo(plot.left, plot.center.dy)
+      ..close();
+    canvas.save();
+    canvas.clipRect(plot);
+    canvas.drawPath(
+      area,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            color.withValues(alpha: 0.42),
+            color.withValues(alpha: 0.12),
+            color.withValues(alpha: 0.42),
+          ],
+        ).createShader(plot),
+    );
+    canvas.restore();
+    canvas.drawPath(
+      line,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_GraphCurvePainter oldDelegate) =>
+      oldDelegate.color != color ||
+      oldDelegate.plot != plot ||
+      !listEquals(oldDelegate.points, points);
+}
+
+/// Draws a knob at every key point and, while one is dragged, its gain.
 class _BandHandlesPainter extends CustomPainter {
   _BandHandlesPainter({
     required this.points,
@@ -855,7 +964,7 @@ class _BandHandlesPainter extends CustomPainter {
   final TextScaler textScaler;
   final List<String> values;
 
-  static const _radius = 7.0;
+  static const _radius = 8.0;
 
   @override
   void paint(Canvas canvas, Size size) {

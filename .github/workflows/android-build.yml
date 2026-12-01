@@ -50,6 +50,14 @@ jobs:
       - name: Get Flutter dependencies
         run: flutter pub get
 
+      - name: Prepare Flutter SDK and localizations
+        run: |
+          dart scripts/prepare_flutter_sdk.dart
+          dart scripts/gen_l10n.dart
+
+      - name: Run equalizer tests
+        run: flutter test test/equalizer_test.dart test/accessibility_guidelines_test.dart
+
       - name: Configure Flutter SDK for Gradle
         run: echo "flutter.sdk=$FLUTTER_ROOT" > android/local.properties
 

@@ -616,7 +616,18 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        // The band count, not the Graphic or Parametric choice above it.
+        // The response graph is the default band view; switch to the precise
+        // faders, which carry the 5/10/15/31 band-count row.
+        final sliders = find.text('Sliders');
+        await tester.scrollUntilVisible(
+          sliders,
+          150,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(sliders);
+        await tester.pumpAndSettle();
+        // The band count, below the Graph/Sliders choice.
         final picker = find.byWidgetPredicate(
           (widget) => mornye
               ? widget is MornyeSegmentedControl && widget.labels.length == 4
@@ -639,17 +650,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(container.read(equalizerProvider).settings.gains.length, 31);
         expect(tester.takeException(), isNull);
-        // The response graph is the default band view; reveal the precise
-        // faders before reading the lowest band's slider.
-        final sliders = find.text('Sliders');
-        await tester.scrollUntilVisible(
-          sliders,
-          150,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(sliders);
-        await tester.pumpAndSettle();
         // The first slider on the page is the lowest band's fader.
         final onChanged = mornye
             ? tester
