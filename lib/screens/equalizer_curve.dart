@@ -49,11 +49,15 @@ class _EqualizerGridPainter extends CustomPainter {
     required this.label,
     required this.labelStyle,
     required this.textScaler,
+    this.rightPadding = 0,
   });
 
   final Color grid, label;
   final TextStyle labelStyle;
   final TextScaler textScaler;
+
+  /// Room kept at the right edge so a handle on the last band is not clipped.
+  final double rightPadding;
 
   static const _range = 18.0;
   static const _minHz = 20.0, _maxHz = 20000.0;
@@ -80,7 +84,7 @@ class _EqualizerGridPainter extends CustomPainter {
     try {
       final bottom = size.height - freqLabels.first.$2.height - 6;
       final gutter = gainLabels.first.$2.width + 8;
-      final plot = Rect.fromLTRB(gutter, 4, size.width, bottom);
+      final plot = Rect.fromLTRB(gutter, 4, size.width - rightPadding, bottom);
       double x(double hz) =>
           plot.left +
           math.log(hz / _minHz) / math.log(_maxHz / _minHz) * plot.width;
@@ -143,7 +147,8 @@ class _EqualizerGridPainter extends CustomPainter {
       oldDelegate.grid != grid ||
       oldDelegate.label != label ||
       oldDelegate.labelStyle != labelStyle ||
-      oldDelegate.textScaler != textScaler;
+      oldDelegate.textScaler != textScaler ||
+      oldDelegate.rightPadding != rightPadding;
 }
 
 class _EqualizerCurve extends CustomPainter {
@@ -152,12 +157,16 @@ class _EqualizerCurve extends CustomPainter {
     required this.color,
     required this.labelStyle,
     required this.textScaler,
+    this.rightPadding = 0,
   });
 
   final EqualizerSettings settings;
   final Color color;
   final TextStyle labelStyle;
   final TextScaler textScaler;
+
+  /// Room kept at the right edge so a handle on the last band is not clipped.
+  final double rightPadding;
 
   static const _range = 18.0;
   static const _minHz = 20.0, _maxHz = 20000.0;
@@ -271,7 +280,7 @@ class _EqualizerCurve extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final (gutter, bottomInset) = _equalizerPlotInsets(labelStyle, textScaler);
     final bottom = size.height - bottomInset;
-    final plot = Rect.fromLTRB(gutter, 4, size.width, bottom);
+    final plot = Rect.fromLTRB(gutter, 4, size.width - rightPadding, bottom);
     final geometry = _geometryFor(plot);
     canvas.save();
     canvas.clipRect(plot);
@@ -358,7 +367,8 @@ class _EqualizerCurve extends CustomPainter {
       !_sameCurve(oldDelegate.settings, settings) ||
       oldDelegate.color != color ||
       oldDelegate.labelStyle != labelStyle ||
-      oldDelegate.textScaler != textScaler;
+      oldDelegate.textScaler != textScaler ||
+      oldDelegate.rightPadding != rightPadding;
 }
 
 class _EqualizerCurveGeometry {

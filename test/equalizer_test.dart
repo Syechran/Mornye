@@ -134,6 +134,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        // The response graph is the default band view; reveal the precise
+        // faders for the drag assertions below.
+        await tester.tap(find.text('Sliders'));
+        await tester.pumpAndSettle();
         final notifier = container.read(equalizerProvider.notifier);
         notifier.update(
           container.read(equalizerProvider).settings.copyWith(preamp: -1),
@@ -635,6 +639,17 @@ void main() {
         await tester.pumpAndSettle();
         expect(container.read(equalizerProvider).settings.gains.length, 31);
         expect(tester.takeException(), isNull);
+        // The response graph is the default band view; reveal the precise
+        // faders before reading the lowest band's slider.
+        final sliders = find.text('Sliders');
+        await tester.scrollUntilVisible(
+          sliders,
+          150,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(sliders);
+        await tester.pumpAndSettle();
         // The first slider on the page is the lowest band's fader.
         final onChanged = mornye
             ? tester

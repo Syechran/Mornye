@@ -443,11 +443,22 @@ class _PresetBar extends ConsumerWidget {
   }
 }
 
-class _BandEditor extends ConsumerWidget {
+/// How the graphic bands are edited: a draggable response graph, or the
+/// precise vertical faders.
+enum _BandView { graph, sliders }
+
+class _BandEditor extends ConsumerStatefulWidget {
   const _BandEditor();
 
+  @override
+  ConsumerState<_BandEditor> createState() => _BandEditorState();
+}
+
+class _BandEditorState extends ConsumerState<_BandEditor> {
   static const _minColumnWidth = 32.0;
   static const _faderHeight = 208.0;
+
+  _BandView _view = _BandView.graph;
 
   void _setGain(WidgetRef ref, int index, double value) {
     final settings = ref.read(equalizerProvider).settings;
@@ -510,12 +521,89 @@ class _BandEditor extends ConsumerWidget {
     );
   }
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget _viewPicker(BuildContext context) => _Segments(
+    labels: const ['Graph', 'Sliders'],
+    selected: _view.index,
+    onChanged: (index) => setState(() => _view = _BandView.values[index]),
+    semanticLabel: context.l10n.equalizerBands,
+  );
+
+  Widget _faders(
+    BuildContext context,
+    WidgetRef ref,
+    List<double> frequencies,
+    int count,
+  ) {
     final tokens = context.tokens;
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final colors = Theme.of(context).colorScheme;
     final l10n = context.l10n;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final available = constraints.maxWidth - tokens.gapSm * 2;
+        final width = math.max(_minColumnWidth, available / count);
+        final scrolls = width * count > available + 0.5;
+        final faders = Row(
+          children: [
+            for (var i = 0; i < count; i++)
+              SizedBox(
+                width: width,
+                child: Consumer(
+                  builder: (context, ref, _) {
+                    final (gain, _) = ref.watch(
+                      equalizerProvider.select((state) {
+                        final value = i < state.settings.gains.length
+                            ? state.settings.gains[i]
+                            : 0.0;
+                        return (value, value.isNegative);
+                      }),
+                    );
+                    return _BandFader(
+                      frequency: frequencies[i],
+                      gain: gain,
+                      width: width,
+                      height: _faderHeight,
+                      resetLabel: l10n.libraryFilterReset,
+                      onChanged: (v) => _setGain(ref, i, v),
+                    );
+                  },
+                ),
+              ),
+          ],
+        );
+        return Stack(
+          children: [
+            // 0 dB reference across every fader.
+            Positioned(
+              left: tokens.gapSm,
+              right: tokens.gapSm,
+              top: _BandFader.labelExtent + _faderHeight / 2,
+              child: Divider(
+                height: 1,
+                color: colors.outlineVariant.withValues(alpha: 0.6),
+              ),
+            ),
+            scrolls
+                ? DesktopScrollArrows(
+                    builder: (context, controller) => SingleChildScrollView(
+                      controller: controller,
+                      scrollDirection: Axis.horizontal,
+                      padding: EdgeInsets.symmetric(horizontal: tokens.gapSm),
+                      child: faders,
+                    ),
+                  )
+                : Padding(
+                    padding: EdgeInsets.symmetric(horizontal: tokens.gapSm),
+                    child: faders,
+                  ),
+          ],
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
     final count = ref.watch(
       equalizerProvider.select((state) => state.settings.gains.length),
     );
@@ -535,78 +623,311 @@ class _BandEditor extends ConsumerWidget {
               child: _countPicker(context, ref, count),
             ),
           ),
+          SizedBox(height: tokens.gapMd),
+          Padding(
+            padding: settingsRowPadding(
+              context,
+              EdgeInsets.symmetric(horizontal: tokens.gapLg),
+            ),
+            child: _viewPicker(context),
+          ),
           SizedBox(height: tokens.gapLg),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final available = constraints.maxWidth - tokens.gapSm * 2;
-              final width = math.max(_minColumnWidth, available / count);
-              final scrolls = width * count > available + 0.5;
-              final faders = Row(
-                children: [
-                  for (var i = 0; i < count; i++)
-                    SizedBox(
-                      width: width,
-                      child: Consumer(
-                        builder: (context, ref, _) {
-                          final (gain, _) = ref.watch(
-                            equalizerProvider.select((state) {
-                              final value = i < state.settings.gains.length
-                                  ? state.settings.gains[i]
-                                  : 0.0;
-                              return (value, value.isNegative);
-                            }),
-                          );
-                          return _BandFader(
-                            frequency: frequencies[i],
-                            gain: gain,
-                            width: width,
-                            height: _faderHeight,
-                            resetLabel: l10n.libraryFilterReset,
-                            onChanged: (v) => _setGain(ref, i, v),
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              );
-              return Stack(
-                children: [
-                  // 0 dB reference across every fader.
-                  Positioned(
-                    left: tokens.gapSm,
-                    right: tokens.gapSm,
-                    top: _BandFader.labelExtent + _faderHeight / 2,
-                    child: Divider(
-                      height: 1,
-                      color: colors.outlineVariant.withValues(alpha: 0.6),
-                    ),
-                  ),
-                  scrolls
-                      ? DesktopScrollArrows(
-                          builder: (context, controller) =>
-                              SingleChildScrollView(
-                                controller: controller,
-                                scrollDirection: Axis.horizontal,
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: tokens.gapSm,
-                                ),
-                                child: faders,
-                              ),
-                        )
-                      : Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: tokens.gapSm,
-                          ),
-                          child: faders,
-                        ),
-                ],
-              );
-            },
+          // Both views stay built so switching keeps each one's place and the
+          // precise faders stay reachable for fine adjustment.
+          IndexedStack(
+            index: _view.index,
+            children: [
+              SizedBox(width: double.infinity, child: const _BandGraph()),
+              SizedBox(
+                width: double.infinity,
+                child: _faders(context, ref, frequencies, count),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
+}
+
+/// A draggable response graph. Each band has a handle on the curve that moves
+/// up and down for its gain; the curve is the same estimate the overview draws.
+class _BandGraph extends ConsumerStatefulWidget {
+  const _BandGraph();
+
+  @override
+  ConsumerState<_BandGraph> createState() => _BandGraphState();
+}
+
+class _BandGraphState extends ConsumerState<_BandGraph> {
+  static const _height = 240.0;
+  static const _range = 18.0;
+  static const _minHz = 20.0, _maxHz = 20000.0;
+  static const _handleRadius = 8.0;
+  static const _pickRadius = 28.0;
+  static final double _logSpan = math.log(_maxHz / _minHz);
+
+  int? _dragging;
+
+  static double _x(double hz, Rect plot) =>
+      plot.left + math.log(hz / _minHz) / _logSpan * plot.width;
+
+  static double _y(double gain, Rect plot) =>
+      plot.center.dy - gain.clamp(-_range, _range) / _range * plot.height / 2;
+
+  static double _gainAt(double dy, Rect plot) =>
+      ((plot.center.dy - dy) / (plot.height / 2) * _range)
+          .clamp(-_range, _range)
+          .toDouble();
+
+  /// The tone controls merge into the drawn curve, so a drag target is taken
+  /// back out before it becomes the band's own gain.
+  static double _toneAt(double hz, double bass, double treble) =>
+      bass / (1 + math.pow(hz / 180, 2)) +
+      treble / (1 + math.pow(5000 / hz, 2));
+
+  Rect _plotFor(Size size, TextStyle labelStyle, TextScaler textScaler) {
+    final (gutter, bottomInset) = _equalizerPlotInsets(labelStyle, textScaler);
+    return Rect.fromLTRB(
+      gutter,
+      4,
+      size.width - _handleRadius,
+      size.height - bottomInset,
+    );
+  }
+
+  void _pick(Offset position, Rect plot, EqualizerSettings settings) {
+    final effective = settings.effectiveGains;
+    final frequencies = settings.frequencies;
+    int? best;
+    var bestDistance = _pickRadius * _pickRadius;
+    for (var i = 0; i < effective.length; i++) {
+      final center = Offset(_x(frequencies[i], plot), _y(effective[i], plot));
+      final distance = (center - position).distanceSquared;
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = i;
+      }
+    }
+    setState(() => _dragging = best);
+  }
+
+  void _drag(Offset position, Rect plot) {
+    final index = _dragging;
+    if (index == null) return;
+    final settings = ref.read(equalizerProvider).settings;
+    if (index >= settings.gains.length) return;
+    final target = _gainAt(position.dy, plot);
+    final tone = _toneAt(
+      settings.frequencies[index],
+      settings.bass,
+      settings.treble,
+    );
+    final gains = [...settings.gains];
+    gains[index] = (target - tone).clamp(-15.0, 15.0).toDouble();
+    ref
+        .read(equalizerProvider.notifier)
+        .update(settings.copyWith(gains: gains));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = ref.watch(
+      equalizerProvider.select((state) => state.settings),
+    );
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final tokens = context.tokens;
+    final l10n = context.l10n;
+    final labelStyle = theme.textTheme.labelSmall!;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final effective = settings.effectiveGains;
+    final frequencies = settings.frequencies;
+    final enabled = settings.enabled;
+    final curveColor = enabled ? colors.primary : colors.outline;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: tokens.gapSm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            label: l10n.equalizerCurveDescription,
+            child: SizedBox(
+              height: _height,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final size = Size(constraints.maxWidth, _height);
+                  final plot = _plotFor(size, labelStyle, textScaler);
+                  final points = [
+                    for (var i = 0; i < effective.length; i++)
+                      Offset(_x(frequencies[i], plot), _y(effective[i], plot)),
+                  ];
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onVerticalDragDown: (details) =>
+                        _pick(details.localPosition, plot, settings),
+                    onVerticalDragUpdate: (details) =>
+                        _drag(details.localPosition, plot),
+                    onVerticalDragEnd: (_) => setState(() => _dragging = null),
+                    onVerticalDragCancel: () =>
+                        setState(() => _dragging = null),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        RepaintBoundary(
+                          child: CustomPaint(
+                            painter: _EqualizerGridPainter(
+                              grid: colors.outlineVariant,
+                              label: colors.onSurfaceVariant,
+                              labelStyle: labelStyle,
+                              textScaler: textScaler,
+                              rightPadding: _handleRadius,
+                            ),
+                          ),
+                        ),
+                        RepaintBoundary(
+                          child: CustomPaint(
+                            painter: _EqualizerCurve(
+                              settings: settings,
+                              color: curveColor,
+                              labelStyle: labelStyle,
+                              textScaler: textScaler,
+                              rightPadding: _handleRadius,
+                            ),
+                          ),
+                        ),
+                        RepaintBoundary(
+                          child: CustomPaint(
+                            painter: _BandHandlesPainter(
+                              points: points,
+                              activeIndex: _dragging,
+                              accent: curveColor,
+                              surface: colors.surface,
+                              bubble: colors.inverseSurface,
+                              bubbleText: colors.onInverseSurface,
+                              labelStyle: labelStyle,
+                              textScaler: textScaler,
+                              values: [
+                                for (var i = 0; i < settings.gains.length; i++)
+                                  '${_signed(settings.gains[i])} dB',
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          SizedBox(height: tokens.gapSm),
+          Text(
+            l10n.equalizerCurve,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Draws a knob at every band and, while one is being dragged, its gain.
+class _BandHandlesPainter extends CustomPainter {
+  _BandHandlesPainter({
+    required this.points,
+    required this.activeIndex,
+    required this.accent,
+    required this.surface,
+    required this.bubble,
+    required this.bubbleText,
+    required this.labelStyle,
+    required this.textScaler,
+    required this.values,
+  });
+
+  final List<Offset> points;
+  final int? activeIndex;
+  final Color accent, surface, bubble, bubbleText;
+  final TextStyle labelStyle;
+  final TextScaler textScaler;
+  final List<String> values;
+
+  static const _radius = 7.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fill = Paint()..color = surface;
+    final ring = Paint()
+      ..color = accent
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    for (var i = 0; i < points.length; i++) {
+      final active = i == activeIndex;
+      final radius = active ? _radius + 2 : _radius;
+      canvas.drawCircle(points[i], radius, fill);
+      canvas.drawCircle(
+        points[i],
+        radius,
+        ring..strokeWidth = active ? 2.5 : 2,
+      );
+    }
+    final index = activeIndex;
+    if (index == null || index >= points.length || index >= values.length) {
+      return;
+    }
+    final value = TextPainter(
+      text: TextSpan(
+        text: values[index],
+        style: labelStyle.copyWith(
+          color: bubbleText,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler.clamp(maxScaleFactor: 1.3),
+    )..layout();
+    final center = points[index];
+    final width = value.width + 16;
+    final height = value.height + 8;
+    final cx = center.dx
+        .clamp(width / 2 + 4, size.width - width / 2 - 4)
+        .toDouble();
+    final cy = (center.dy - 24)
+        .clamp(height / 2 + 4, size.height - height / 2 - 4)
+        .toDouble();
+    final rect = Rect.fromCenter(
+      center: Offset(cx, cy),
+      width: width,
+      height: height,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(8)),
+      Paint()..color = bubble,
+    );
+    value.paint(
+      canvas,
+      Offset(
+        rect.center.dx - value.width / 2,
+        rect.center.dy - value.height / 2,
+      ),
+    );
+    value.dispose();
+  }
+
+  @override
+  bool shouldRepaint(_BandHandlesPainter oldDelegate) =>
+      oldDelegate.activeIndex != activeIndex ||
+      oldDelegate.accent != accent ||
+      oldDelegate.surface != surface ||
+      oldDelegate.bubble != bubble ||
+      oldDelegate.bubbleText != bubbleText ||
+      oldDelegate.labelStyle != labelStyle ||
+      oldDelegate.textScaler != textScaler ||
+      !listEquals(oldDelegate.points, points) ||
+      !listEquals(oldDelegate.values, values);
 }
 
 class _BandFader extends StatelessWidget {
