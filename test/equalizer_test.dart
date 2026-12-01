@@ -20,6 +20,7 @@ import 'package:mornye/widgets/mornye_chrome.dart';
 import 'package:mornye/widgets/mornye_level_slider.dart';
 import 'package:mornye/widgets/settings_form.dart';
 import 'package:mornye/widgets/settings_form_choice.dart';
+import 'package:mornye/widgets/settings_group.dart';
 import 'package:mornye/widgets/slider_value_header.dart';
 
 import 'support/tooltip_finder.dart';
@@ -616,18 +617,25 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        // The response graph is the default band view; switch to the precise
-        // faders, which carry the 5/10/15/31 band-count row.
-        final sliders = find.text('Sliders').first;
+        // The view picker sits above the graph; scroll to it, then switch to
+        // the precise faders that carry the 5/10/15/31 band-count row.
+        final viewPicker = find.byWidgetPredicate((widget) {
+          if (mornye) {
+            return widget is MornyeSegmentedControl &&
+                widget.labels.contains('Sliders');
+          }
+          return widget is SettingsSegmentedChoice<int> &&
+              widget.options.any((option) => option.label == 'Sliders');
+        });
         await tester.scrollUntilVisible(
-          sliders,
+          viewPicker,
           150,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
-        await tester.tap(sliders);
+        await tester.tap(find.text('Sliders').first);
         await tester.pumpAndSettle();
-        // The band count, below the Graph/Sliders choice.
+        // The band count appears below the view picker.
         final picker = find.byWidgetPredicate(
           (widget) => mornye
               ? widget is MornyeSegmentedControl && widget.labels.length == 4
