@@ -458,7 +458,27 @@ class _BandEditorState extends ConsumerState<_BandEditor> {
   static const _minColumnWidth = 32.0;
   static const _faderHeight = 208.0;
 
+  /// The graph edits a fixed, fine resolution; the band choice below only
+  /// shapes the sliders and their audio.
+  static const _graphBands = 31;
+
   _BandView _view = _BandView.graph;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncGraphBands());
+  }
+
+  void _syncGraphBands() {
+    if (!mounted || _view != _BandView.graph) return;
+    final settings = ref.read(equalizerProvider).settings;
+    if (settings.gains.length != _graphBands) {
+      ref
+          .read(equalizerProvider.notifier)
+          .update(settings.withBandCount(_graphBands));
+    }
+  }
 
   void _setGain(WidgetRef ref, int index, double value) {
     final settings = ref.read(equalizerProvider).settings;
@@ -524,7 +544,10 @@ class _BandEditorState extends ConsumerState<_BandEditor> {
   Widget _viewPicker(BuildContext context) => _Segments(
     labels: const ['Graph', 'Sliders'],
     selected: _view.index,
-    onChanged: (index) => setState(() => _view = _BandView.values[index]),
+    onChanged: (index) {
+      setState(() => _view = _BandView.values[index]);
+      _syncGraphBands();
+    },
     semanticLabel: context.l10n.equalizerBands,
   );
 
@@ -643,7 +666,7 @@ class _BandEditorState extends ConsumerState<_BandEditor> {
           IndexedStack(
             index: _view.index,
             children: [
-              SizedBox(width: double.infinity, child: const _BandGraph()),
+              SizedBox(width: double.infinity, child: const _BandGraphView()),
               SizedBox(
                 width: double.infinity,
                 child: _faders(context, ref, frequencies, count),

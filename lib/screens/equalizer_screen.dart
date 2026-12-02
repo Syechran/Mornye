@@ -42,6 +42,7 @@ import 'package:mornye/widgets/slider_value_header.dart';
 part 'equalizer_widgets.dart';
 part 'equalizer_curve.dart';
 part 'equalizer_filters.dart';
+part 'equalizer_graph.dart';
 
 class EqualizerScreen extends ConsumerStatefulWidget {
   const EqualizerScreen({super.key});
