@@ -594,6 +594,29 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
 EqualizerPreset? _matchingPreset(EqualizerState state) {
   bool same(double left, double right) =>
       left == right && (left != 0 || left.isNegative == right.isNegative);
+
+  // The graph resamples bands to a finer grid, so a preset matches when its
+  // curve does, not only when the band counts agree.
+  bool sameCurve(EqualizerSettings left, EqualizerSettings right) {
+    for (final hz in const [
+      20.0,
+      50.0,
+      100.0,
+      200.0,
+      500.0,
+      1000.0,
+      2000.0,
+      5000.0,
+      10000.0,
+      20000.0,
+    ]) {
+      if ((left.responseAt(hz) - right.responseAt(hz)).abs() > 1e-6) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   final current = state.settings;
   for (final preset in [...EqualizerPreset.builtIn, ...state.presets]) {
     final tone = preset.settings;
@@ -608,10 +631,7 @@ EqualizerPreset? _matchingPreset(EqualizerState state) {
     if (same(current.preamp, tone.preamp) &&
         same(current.bass, tone.bass) &&
         same(current.treble, tone.treble) &&
-        current.gains.length == tone.gains.length &&
-        Iterable<int>.generate(
-          current.gains.length,
-        ).every((i) => same(current.gains[i], tone.gains[i]))) {
+        sameCurve(current, tone)) {
       return preset;
     }
   }

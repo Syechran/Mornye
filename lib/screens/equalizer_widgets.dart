@@ -630,6 +630,18 @@ class _BandEditorState extends ConsumerState<_BandEditor> {
 
   @override
   Widget build(BuildContext context) {
+    // A preset can bring its own band count; the graph keeps its fine grid
+    // while it is the view on screen.
+    ref.listen(
+      equalizerProvider.select((state) => state.settings.gains.length),
+      (previous, next) {
+        if (_view == _BandView.graph && next != _graphBands) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _syncGraphBands();
+          });
+        }
+      },
+    );
     final tokens = context.tokens;
     final count = ref.watch(
       equalizerProvider.select((state) => state.settings.gains.length),
